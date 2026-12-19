@@ -349,7 +349,7 @@ function App() {
     setPreset(version.preset);
     setTransition(version.transition);
     setActiveAutoVersion(name);
-    setActiveTab("media");
+    setActiveTab("auto");
     setExportState("idle");
     setExportUrl("");
     setToast(name === "long" ? "Automatic long-form edit applied." : "Automatic vertical Reel edit applied.");
