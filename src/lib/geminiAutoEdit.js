@@ -47,7 +47,8 @@ async function uploadVideo(file, apiKey, onStatus) {
     method: "POST",
     headers: {
       "x-goog-upload-offset": "0",
-      "x-goog-upload-command": "upload, finalize"
+      "x-goog-upload-command": "upload, finalize",
+      "Content-Type": mimeType
     },
     body: file
   });
@@ -68,7 +69,9 @@ async function waitUntilReady(file, apiKey, onStatus) {
       headers: { "x-goog-api-key": apiKey }
     });
     if (!response.ok) throw await responseError(response, "Could not check the Gemini upload status.");
-    current = await response.json();
+    const refreshed = await response.json();
+    // REST Files API responses may wrap the resource under "file".
+    current = refreshed.file || refreshed;
   }
   throw new Error("Video analysis preparation took too long. Try a shorter clip.");
 }
