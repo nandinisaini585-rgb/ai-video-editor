@@ -265,7 +265,7 @@ export function createAutomaticVersions(sourceClips, analyses) {
         scenes = normalizeSceneRanges(plan.scenes, source.trimStart, source.trimEnd, scoreKey, 0)
           .sort((a, b) => b.score - a.score).slice(0, kind === "long" ? 16 : 12).sort((a, b) => a.start - b.start);
       }
-      scenes.forEach(scene => candidates.push({ ...scene, source, clipIndex }));
+      scenes.forEach(scene => candidates.push({ ...scene, source, clipIndex, plan }));
     });
     if (kind === "reel") {
       candidates.sort((a, b) => b.score - a.score);
@@ -287,9 +287,12 @@ export function createAutomaticVersions(sourceClips, analyses) {
     let elapsed = 0;
     const outputClips = [];
     const outputCaptions = [];
+    const speechHighlights = [];
+    const visualOverlays = [];
     for (const scene of candidates) {
       const duration = scene.end - scene.start;
       if (duration < 1.4) continue;
+      const timelineStart = elapsed;
       outputClips.push({
         ...scene.source,
         id: "auto-" + Math.random().toString(36).slice(2, 10),
@@ -300,8 +303,38 @@ export function createAutomaticVersions(sourceClips, analyses) {
       if (scene.caption) outputCaptions.push({
         id: "caption-" + Math.random().toString(36).slice(2, 10),
         text: scene.caption,
-        start: elapsed + 0.35,
-        end: elapsed + Math.max(1.8, Math.min(duration - 0.15, 3.8))
+        start: timelineStart + 0.35,
+        end: timelineStart + Math.max(1.8, Math.min(duration - 0.15, 3.8))
+      });
+      (scene.plan?.spoken_highlights || []).forEach(highlight => {
+        const start = Math.max(scene.start, highlight.start_seconds);
+        const end = Math.min(scene.end, highlight.end_seconds);
+        if (end - start < 0.45) return;
+        speechHighlights.push({
+          id: "speech-" + Math.random().toString(36).slice(2, 10),
+          text: highlight.exact_text,
+          highlightWords: highlight.highlight_words,
+          reason: highlight.why_important,
+          start: timelineStart + (start - scene.start),
+          end: timelineStart + (end - scene.start)
+        });
+      });
+      (scene.plan?.visual_overlays || []).forEach(overlay => {
+        if (!overlay.imageDataUrl) return;
+        const start = Math.max(scene.start, overlay.start_seconds);
+        const end = Math.min(scene.end, overlay.end_seconds);
+        if (end - start < 0.65) return;
+        // Avoid the same generated cutaway being inserted twice in adjacent selected scenes.
+        if (visualOverlays.some(item => item.sourceOverlayKey === scene.source.id + ":" + overlay.start_seconds)) return;
+        visualOverlays.push({
+          id: "visual-" + Math.random().toString(36).slice(2, 10),
+          sourceOverlayKey: scene.source.id + ":" + overlay.start_seconds,
+          label: overlay.label,
+          reason: overlay.why_relevant,
+          imageDataUrl: overlay.imageDataUrl,
+          start: timelineStart + (start - scene.start),
+          end: timelineStart + (end - scene.start)
+        });
       });
       elapsed += duration;
     }
@@ -317,6 +350,8 @@ export function createAutomaticVersions(sourceClips, analyses) {
     return {
       clips: outputClips,
       captions: outputCaptions,
+      speechHighlights,
+      visualOverlays,
       duration: elapsed,
       title: firstPlan?.story_title || (kind === "long" ? "Long-form story" : "Highlight reel"),
       summary: analyses.map(item => item.plan.summary).filter(Boolean).join(" ").slice(0, 800),
