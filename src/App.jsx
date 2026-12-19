@@ -560,7 +560,7 @@ function App() {
         const duration = clip.trimEnd - clip.trimStart;
         stage = "Preparing clip " + (i + 1) + " of " + usableClips.length + ": " + clip.name;
         setExportMessage(stage);
-        setExportProgress(Math.round((i / usableClips.length) * 75));
+        setExportProgress(Math.round((i / usableClips.length) * 65));
         const input = "source_" + i + "_" + safeName(clip.name);
         const output = "render_" + i + ".mp4";
         await ffmpeg.writeFile(input, new Uint8Array(await clip.file.arrayBuffer()));
@@ -614,38 +614,76 @@ function App() {
         assembledName = "joined.mp4";
       }
 
-      const captionItems = captions.filter(c => c.text.trim() && c.end > c.start);
-      const needsFinishingPass = captionItems.length > 0 || Boolean(musicFile);
+      const captionItems = captions.filter(item => item.text.trim() && item.end > item.start);
+      const speechItems = speechHighlights.filter(item => item.text.trim() && item.end > item.start);
+      const visualItems = visualOverlays.filter(item => item.imageDataUrl && item.end > item.start);
+      const needsFinishingPass = captionItems.length > 0 || speechItems.length > 0 || visualItems.length > 0 || Boolean(musicFile);
       let finalName = assembledName;
 
-      // Avoid a second full-resolution encode when there are no overlays or soundtrack.
       if (needsFinishingPass) {
-        stage = "Preparing captions and soundtrack";
+        stage = "Preparing text highlights and visual overlays";
         setExportMessage(stage);
         const args = ["-i", assembledName];
+        let nextInputIndex = 1;
+        const captionInputs = [];
+        const speechInputs = [];
+        const visualInputs = [];
+
         for (let i = 0; i < captionItems.length; i++) {
           await makeCaptionPng(ffmpeg, captionItems[i], i, width, height);
           args.push("-loop", "1", "-framerate", "30", "-i", "caption_" + i + ".png");
+          captionInputs.push(nextInputIndex++);
         }
+        for (let i = 0; i < speechItems.length; i++) {
+          await makeSpeechHighlightPng(ffmpeg, speechItems[i], i, width, height);
+          args.push("-loop", "1", "-framerate", "30", "-i", "speech_" + i + ".png");
+          speechInputs.push(nextInputIndex++);
+        }
+        for (let i = 0; i < visualItems.length; i++) {
+          stage = "Preparing AI image overlay " + (i + 1) + " of " + visualItems.length;
+          setExportMessage(stage);
+          const imageResponse = await fetch(visualItems[i].imageDataUrl);
+          if (!imageResponse.ok) throw new Error("Could not read a generated visual overlay image.");
+          const imageBlob = await imageResponse.blob();
+          const mimeType = imageBlob.type || "image/png";
+          const extension = mimeType.includes("jpeg") ? "jpg" : mimeType.includes("webp") ? "webp" : "png";
+          const imageName = "visual_" + i + "." + extension;
+          await ffmpeg.writeFile(imageName, new Uint8Array(await imageBlob.arrayBuffer()));
+          args.push("-loop", "1", "-framerate", "30", "-i", imageName);
+          visualInputs.push(nextInputIndex++);
+        }
+
         let musicIndex = -1;
         if (musicFile) {
           await ffmpeg.writeFile("music_track", new Uint8Array(await musicFile.arrayBuffer()));
-          musicIndex = captionItems.length + 1;
+          musicIndex = nextInputIndex;
           args.push("-stream_loop", "-1", "-i", "music_track");
+          nextInputIndex++;
         }
+
         let filter = "";
         let current = "[0:v]";
-        for (let i = 0; i < captionItems.length; i++) {
-          const next = "[v" + (i + 1) + "]";
-          filter += current + "[" + (i + 1) + ":v]overlay=0:0:enable='between(t," + captionItems[i].start + "," + captionItems[i].end + ")'" + next + ";";
+        const appendFullFrameOverlay = (inputIndex, item, label, index) => {
+          const next = "[" + label + index + "]";
+          filter += current + "[" + inputIndex + ":v]overlay=0:0:enable='between(t," + item.start.toFixed(3) + "," + item.end.toFixed(3) + ")'" + next + ";";
           current = next;
-        }
+        };
+        captionItems.forEach((item, index) => appendFullFrameOverlay(captionInputs[index], item, "caption", index));
+        speechItems.forEach((item, index) => appendFullFrameOverlay(speechInputs[index], item, "speech", index));
+        visualItems.forEach((item, index) => {
+          const imageLabel = "[cutaway_image_" + index + "]";
+          const next = "[cutaway_" + index + "]";
+          const overlayWidth = Math.round(width * 0.27);
+          filter += "[" + visualInputs[index] + ":v]scale=" + overlayWidth + ":" + overlayWidth + ":force_original_aspect_ratio=decrease,pad=" + overlayWidth + ":" + overlayWidth + ":(ow-iw)/2:(oh-ih)/2:color=0x10151dee,format=rgba" + imageLabel + ";";
+          filter += current + imageLabel + "overlay=x=W-w-" + Math.round(width * 0.045) + ":y=H*" + (aspect === "9:16" ? "0.13" : "0.12") + ":enable='between(t," + item.start.toFixed(3) + "," + item.end.toFixed(3) + ")'" + next + ";";
+          current = next;
+        });
         if (musicIndex >= 0) {
           filter += "[0:a]volume=" + (originalVolume / 100) + "[original];[" + musicIndex + ":a]volume=" + (musicVolume / 100) + "[music];[original][music]amix=inputs=2:duration=first:dropout_transition=2[aout]";
         }
         if (filter.endsWith(";")) filter = filter.slice(0, -1);
-        if (filter) args.push("-filter_complex", filter);
-        args.push("-map", captionItems.length ? current : "0:v:0");
+        args.push("-filter_complex", filter);
+        args.push("-map", current);
         args.push("-map", musicIndex >= 0 ? "[aout]" : "0:a:0");
         args.push(
           "-t", String(elapsed),
@@ -659,12 +697,12 @@ function App() {
           "-shortest",
           "final_video.mp4"
         );
-        stage = "Applying caption and audio finishing";
+        stage = "Rendering spoken highlights, image overlays and soundtrack";
         setExportMessage(stage);
         const finalCode = await ffmpeg.exec(args);
         if (finalCode !== 0) {
-          const details = logRef.current.slice(-8).join(" | ").slice(-900);
-          throw new Error(stage + " failed (FFmpeg exit " + finalCode + "). " + (details || "Try removing the soundtrack or captions and export again."));
+          const details = logRef.current.slice(-10).join(" | ").slice(-1000);
+          throw new Error(stage + " failed (FFmpeg exit " + finalCode + "). " + (details || "Try removing optional overlays or soundtrack and export again."));
         }
         finalName = "final_video.mp4";
       }
