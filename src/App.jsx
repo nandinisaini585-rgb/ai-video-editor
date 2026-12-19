@@ -683,7 +683,8 @@ function App() {
         }
         if (filter.endsWith(";")) filter = filter.slice(0, -1);
         args.push("-filter_complex", filter);
-        args.push("-map", current);
+        const hasVideoOverlays = captionItems.length > 0 || speechItems.length > 0 || visualItems.length > 0;
+        args.push("-map", hasVideoOverlays ? current : "0:v:0");
         args.push("-map", musicIndex >= 0 ? "[aout]" : "0:a:0");
         args.push(
           "-t", String(elapsed),
