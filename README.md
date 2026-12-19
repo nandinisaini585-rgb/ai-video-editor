@@ -76,6 +76,20 @@ Video and audio files are read in the browser and are not uploaded to a server b
 - This version uses source audio or an optional music track uploaded by the editor. It does not create licensed music automatically.
 - The app currently supports video files up to 2 GB each. Very long files or large sets can take time and may be limited by your Gemini account's model quotas.
 
+
+
+### Speech-led highlights and image overlays
+
+For both automatic versions, Cutroom asks Gemini to return timestamped phrases that are actually spoken, along with 1–4 exact words to emphasise. It also asks for up to two relevant illustrative cutaway images per source clip. Cutroom uses the Gemini image-generation endpoint to generate those inserts and aligns them to the matching section of the source audio/video.
+
+- Speech highlights appear as a high-contrast on-screen phrase graphic. Selected words are bold and lime-coloured.
+- Generated cutaway images appear as a picture-in-picture visual card at the related moment.
+- These layers are mapped into the Long Form and Reel timelines, shown in the preview, and burned into the final MP4 during export.
+- If the image-generation model or quota is unavailable, Cutroom keeps the speech highlights and reports that the visual insert could not be generated.
+- Spoken phrase timestamps and model-selected emphasis are AI estimates. Review the output for timing and transcription accuracy before publishing.
+
+This uses gemini-2.5-flash-image for image generation. The image-generation request uses the same Gemini API key and may have separate model availability, quota or billing requirements. See the Gemini image generation documentation (https://docs.cloud.google.com/gemini/platform/models/capabilities/image-generation) and Gemini video understanding documentation (https://docs.cloud.google.com/gemini/platform/models/capabilities/video-understanding).
+
 ## Project structure
 
 - src/App.jsx — editing UI, timeline state, scan, caption rendering and export workflow.
