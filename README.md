@@ -52,6 +52,30 @@ The first version uses clean cuts or short fade-in/fade-out treatments per clip 
 
 Video and audio files are read in the browser and are not uploaded to a server by this app. The FFmpeg core is downloaded from a CDN when export is started. Hosting, telemetry and future AI integrations should be reviewed before production deployment.
 
+
+
+## Automatic AI editing (long-form + Reels)
+
+1. Start Cutroom and import your raw video clips.
+2. Open **Auto Edit** in the left rail.
+3. Create a Gemini API key in [Google AI Studio](https://aistudio.google.com/app/apikey).
+4. Paste the key into the Auto Edit panel. The key is held in React memory for the current page session only; it is not written to local storage, Vercel environment variables, or GitHub.
+5. Enter an optional creative brief and confirm the upload consent.
+6. Select **Create both videos automatically**. Gemini video understanding returns timestamped scene candidates and editorial scores. Cutroom builds two separate timelines:
+   - Long-form: 16:9, chronological story cut, Cinematic look.
+   - Reel: 9:16, highlight selection, Vivid look.
+7. Switch between versions and render each one separately.
+
+### AI and privacy notes
+
+- Automatic scene understanding requires your own Gemini API key. Google AI Studio quotas, availability and charges depend on your Google account and project.
+- When you consent, each selected raw source clip is uploaded directly from your browser to the Google Gemini Files API over HTTPS. It is analysed by Gemini and Cutroom requests deletion of the temporary Gemini file after analysis. Google's own service/data handling terms still apply.
+- The API key is sent directly from your browser to Google; it is not sent to a Cutroom/Vercel backend. Do not use a shared/public computer for a personal API key. Clear the key by refreshing or closing the page.
+- The edit plan uses AI timestamps and scoring. Review both generated timelines before publishing; model-selected scenes can still be imperfect.
+- AI-generated scene captions are short on-screen labels, not a verified verbatim subtitle transcript.
+- This version uses source audio or an optional music track uploaded by the editor. It does not create licensed music automatically.
+- The app currently supports video files up to 2 GB each. Very long files or large sets can take time and may be limited by your Gemini account's model quotas.
+
 ## Project structure
 
 - src/App.jsx — editing UI, timeline state, scan, caption rendering and export workflow.
