@@ -792,7 +792,7 @@ function App() {
             <div><span className="version-icon landscape"><Film size={14} /></span><span><strong>Long-form video</strong><small>16:9 · Cinematic grade · Story flow</small></span><b>01</b></div>
             <div><span className="version-icon portrait"><Clapperboard size={14} /></span><span><strong>Instagram / YouTube Reel</strong><small>9:16 · Highlight cut · Fast pacing</small></span><b>02</b></div>
           </div>
-          <label className="consent-check"><input type="checkbox" checked={aiConsent} onChange={e => setAiConsent(e.target.checked)} /><span>I agree to upload the selected raw video clips to Google Gemini for AI analysis. Cutroom requests deletion of temporary Gemini file uploads after analysis.</span></label>
+          <label className="consent-check"><input type="checkbox" checked={aiConsent} onChange={e => setAiConsent(e.target.checked)} /><span>I agree to upload the selected raw video clips to Google Gemini for speech/video analysis and generate relevant visual cutaways. Temporary uploaded video files are queued for deletion after analysis.</span></label>
           <button className="primary-wide auto-create-button" onClick={createAutoEdits} disabled={!clips.length || aiBusy}>
             {aiBusy ? <><LoaderCircle className="spin" size={16} /> AI is editing your footage…</> : <><WandSparkles size={16} /> Edit my videos with AI</>}
           </button>
@@ -803,7 +803,12 @@ function App() {
               <button className={activeAutoVersion === "long" ? "version-choice active" : "version-choice"} onClick={() => applyAutoVersion("long")} disabled={!autoVersions.long.clips.length}><strong>Long Form</strong><small>{fmt(autoVersions.long.duration)} · {autoVersions.long.clips.length} scenes</small></button>
               <button className={activeAutoVersion === "reel" ? "version-choice active" : "version-choice"} onClick={() => applyAutoVersion("reel")} disabled={!autoVersions.reel.clips.length}><strong>Reel 9:16</strong><small>{fmt(autoVersions.reel.duration)} · {autoVersions.reel.clips.length} scenes</small></button>
             </div>
+            <div className="auto-layer-summary">
+              <div><AudioLines size={14} /><strong>{(activeAutoVersion === "reel" ? autoVersions.reel.speechHighlights : autoVersions.long.speechHighlights).length}</strong><span>spoken highlights</span></div>
+              <div><Sparkles size={14} /><strong>{(activeAutoVersion === "reel" ? autoVersions.reel.visualOverlays : autoVersions.long.visualOverlays).length}</strong><span>image overlays</span></div>
+            </div>
             {autoSummary && <p className="auto-summary">{autoSummary}</p>}
+            <p className="helper-text">Important spoken phrases are timed to the audio, with key words in bold. AI-generated cutaway images appear during relevant moments. Both layers are burned into the exported MP4.</p>
             <p className="helper-text">Choose a version to load it into the timeline. Render and download each version separately. Add your own licensed soundtrack in Audio before exporting.</p>
           </div>}
           <p className="disclaimer">AI scene analysis sends footage to Google Gemini using your own API key. API quotas and charges depend on your Google AI Studio account. Your key is kept only in this browser session and is not saved to GitHub or Vercel.</p>
@@ -885,6 +890,8 @@ function App() {
           </div><div className="playhead-line" style={{ left: "calc(86px + " + (totalDuration ? currentTimelineTime / totalDuration * 100 : 0) + "%)" }} /></div>
           <div className="track-row"><div className="track-label"><AudioLines size={14} /><span>AUDIO</span></div><div className="track-content"><div className={musicFile ? "audio-track has-audio" : "audio-track"}>{musicFile ? <><AudioLines size={14} /><span>{musicFile.name}</span><div className="wave-bars">{Array.from({ length: 48 }, (_, i) => <i key={i} style={{ height: (8 + ((i * 17) % 22)) + "px" }} />)}</div></> : <span>Original clip audio</span>}</div></div></div>
           {captions.length > 0 && <div className="track-row"><div className="track-label"><Captions size={14} /><span>TEXT</span></div><div className="track-content"><div className="text-track">{captions.map(c => <span key={c.id} title={c.text} style={{ left: (totalDuration ? c.start / totalDuration * 100 : 0) + "%", width: (totalDuration ? Math.max(5, (c.end - c.start) / totalDuration * 100) : 8) + "%" }}>{c.text}</span>)}</div></div></div>}
+          {speechHighlights.length > 0 && <div className="track-row"><div className="track-label"><AudioLines size={14} /><span>SPEECH</span></div><div className="track-content"><div className="speech-track">{speechHighlights.map(item => <span key={item.id} title={item.text} style={{ left: (totalDuration ? item.start / totalDuration * 100 : 0) + "%", width: (totalDuration ? Math.max(2, (item.end - item.start) / totalDuration * 100) : 4) + "%" }} />)}</div></div></div>}
+          {visualOverlays.length > 0 && <div className="track-row"><div className="track-label"><Sparkles size={14} /><span>B-ROLL</span></div><div className="track-content"><div className="visual-track">{visualOverlays.map(item => <span key={item.id} title={item.label} style={{ left: (totalDuration ? item.start / totalDuration * 100 : 0) + "%", width: (totalDuration ? Math.max(3, (item.end - item.start) / totalDuration * 100) : 4) + "%" }} />)}</div></div></div>}
         </div>
         <div className="trim-panel">
           <div className="trim-title"><div><Scissors size={15} /><strong>Precision trim</strong></div><span>NON-DESTRUCTIVE</span></div>
