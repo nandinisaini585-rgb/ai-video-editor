@@ -458,8 +458,15 @@ function App() {
 
   const exportVideo = async () => {
     if (!clips.length || exportState === "exporting") return;
-    setExportState("exporting"); setExportProgress(0); setExportUrl("");
+    let stage = "Starting export";
+    setExportState("exporting");
+    setExportProgress(0);
+    setExportUrl("");
+    setExportMessage(stage);
+    logRef.current = [];
     try {
+      stage = "Loading FFmpeg engine";
+      setExportMessage(stage);
       const ffmpeg = await loadFFmpeg();
       const dims = aspect === "9:16" ? [1080, 1920] : aspect === "1:1" ? [1080, 1080] : [1920, 1080];
       const [width, height] = dims;
@@ -467,76 +474,139 @@ function App() {
       const baseVf = "scale=" + width + ":" + height + ":force_original_aspect_ratio=increase,crop=" + width + ":" + height + ",fps=30,setsar=1,eq=contrast=" + look.contrast + ":saturation=" + look.saturation + ":brightness=" + look.brightness;
       const rendered = [];
       let elapsed = 0;
-      for (let i = 0; i < clips.length; i++) {
-        const clip = clips[i];
+      const usableClips = clips.filter(clip => clip.file && clip.trimEnd - clip.trimStart >= 0.2);
+      if (!usableClips.length) throw new Error("No usable video clips are ready. Re-import the footage and wait until its duration appears.");
+      for (let i = 0; i < usableClips.length; i++) {
+        const clip = usableClips[i];
         const duration = clip.trimEnd - clip.trimStart;
-        if (!clip.file || duration < 0.2) continue;
-        setExportMessage("Preparing clip " + (i + 1) + " of " + clips.length + " · " + clip.name);
-        setExportProgress(Math.round((i / clips.length) * 78));
+        stage = "Preparing clip " + (i + 1) + " of " + usableClips.length + ": " + clip.name;
+        setExportMessage(stage);
+        setExportProgress(Math.round((i / usableClips.length) * 75));
         const input = "source_" + i + "_" + safeName(clip.name);
         const output = "render_" + i + ".mp4";
         await ffmpeg.writeFile(input, new Uint8Array(await clip.file.arrayBuffer()));
+
+        stage = "Checking audio stream in " + clip.name;
+        setExportMessage(stage);
         logRef.current = [];
         await ffmpeg.exec(["-i", input, "-t", "0.1", "-f", "null", "-"]);
-        const hasAudio = logRef.current.some(line => /Audio:/.test(line));
+        const hasAudio = logRef.current.some(line => /Audio:/i.test(line));
         const fade = transition === "Soft fade" ? Math.min(0.35, duration / 4) : 0;
         const vf = baseVf + (fade ? ",fade=t=in:st=0:d=" + fade + ",fade=t=out:st=" + Math.max(0, duration - fade) + ":d=" + fade : "");
         const args = ["-ss", String(clip.trimStart), "-i", input];
         if (!hasAudio) args.push("-f", "lavfi", "-t", String(duration), "-i", "anullsrc=channel_layout=stereo:sample_rate=48000");
-        args.push("-t", String(duration), "-map", "0:v:0", "-map", hasAudio ? "0:a:0" : "1:a:0",
-          "-vf", vf, "-af", "volume=" + (originalVolume / 100),
-          "-c:v", "libx264", "-preset", "ultrafast", "-crf", quality.startsWith("Web") ? "27" : "20",
-          "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "48000", "-ac", "2", "-shortest", output);
+        args.push(
+          "-t", String(duration),
+          "-map", "0:v:0",
+          "-map", hasAudio ? "0:a:0" : "1:a:0",
+          "-vf", vf,
+          "-af", "volume=" + (originalVolume / 100),
+          "-c:v", "libx264",
+          "-preset", "ultrafast",
+          "-crf", quality.startsWith("Web") ? "27" : "20",
+          "-pix_fmt", "yuv420p",
+          "-c:a", "aac",
+          "-ar", "48000",
+          "-ac", "2",
+          "-shortest",
+          output
+        );
+        stage = "Rendering video clip " + (i + 1) + " of " + usableClips.length;
+        setExportMessage(stage);
         const code = await ffmpeg.exec(args);
-        if (code !== 0) throw new Error("FFmpeg could not render " + clip.name + ". Try a shorter MP4/MOV file.");
+        if (code !== 0) {
+          const details = logRef.current.slice(-8).join(" | ").slice(-900);
+          throw new Error(stage + " failed (FFmpeg exit " + code + "). " + (details || "The browser video engine could not encode this source. Try a smaller MP4 file or choose Web export quality."));
+        }
         rendered.push(output);
         elapsed += duration;
       }
-      if (!rendered.length) throw new Error("There are no usable clips to export.");
-      setExportMessage("Joining edited clips…");
-      await ffmpeg.writeFile("clips.txt", new TextEncoder().encode(rendered.map(name => "file '" + name + "'").join("\n")));
-      const joinedCode = await ffmpeg.exec(["-f", "concat", "-safe", "0", "-i", "clips.txt", "-c", "copy", "joined.mp4"]);
-      if (joinedCode !== 0) throw new Error("Could not join rendered clips.");
-      setExportMessage("Applying captions and soundtrack…");
+
+      let assembledName = rendered[0];
+      if (rendered.length > 1) {
+        stage = "Joining edited clips";
+        setExportMessage(stage);
+        await ffmpeg.writeFile("clips.txt", new TextEncoder().encode(rendered.map(name => "file '" + name + "'").join("\n")));
+        const joinedCode = await ffmpeg.exec(["-f", "concat", "-safe", "0", "-i", "clips.txt", "-c", "copy", "joined.mp4"]);
+        if (joinedCode !== 0) {
+          const details = logRef.current.slice(-8).join(" | ").slice(-900);
+          throw new Error("Joining clips failed (FFmpeg exit " + joinedCode + "). " + (details || "Check that all source clips can be read."));
+        }
+        assembledName = "joined.mp4";
+      }
+
       const captionItems = captions.filter(c => c.text.trim() && c.end > c.start);
-      const args = ["-i", "joined.mp4"];
-      for (let i = 0; i < captionItems.length; i++) {
-        await makeCaptionPng(ffmpeg, captionItems[i], i, width, height);
-        args.push("-loop", "1", "-framerate", "30", "-i", "caption_" + i + ".png");
+      const needsFinishingPass = captionItems.length > 0 || Boolean(musicFile);
+      let finalName = assembledName;
+
+      // Avoid a second full-resolution encode when there are no overlays or soundtrack.
+      if (needsFinishingPass) {
+        stage = "Preparing captions and soundtrack";
+        setExportMessage(stage);
+        const args = ["-i", assembledName];
+        for (let i = 0; i < captionItems.length; i++) {
+          await makeCaptionPng(ffmpeg, captionItems[i], i, width, height);
+          args.push("-loop", "1", "-framerate", "30", "-i", "caption_" + i + ".png");
+        }
+        let musicIndex = -1;
+        if (musicFile) {
+          await ffmpeg.writeFile("music_track", new Uint8Array(await musicFile.arrayBuffer()));
+          musicIndex = captionItems.length + 1;
+          args.push("-stream_loop", "-1", "-i", "music_track");
+        }
+        let filter = "";
+        let current = "[0:v]";
+        for (let i = 0; i < captionItems.length; i++) {
+          const next = "[v" + (i + 1) + "]";
+          filter += current + "[" + (i + 1) + ":v]overlay=0:0:enable='between(t," + captionItems[i].start + "," + captionItems[i].end + ")'" + next + ";";
+          current = next;
+        }
+        if (musicIndex >= 0) {
+          filter += "[0:a]volume=" + (originalVolume / 100) + "[original];[" + musicIndex + ":a]volume=" + (musicVolume / 100) + "[music];[original][music]amix=inputs=2:duration=first:dropout_transition=2[aout]";
+        }
+        if (filter.endsWith(";")) filter = filter.slice(0, -1);
+        if (filter) args.push("-filter_complex", filter);
+        args.push("-map", captionItems.length ? current : "0:v:0");
+        args.push("-map", musicIndex >= 0 ? "[aout]" : "0:a:0");
+        args.push(
+          "-t", String(elapsed),
+          "-c:v", "libx264",
+          "-preset", "ultrafast",
+          "-crf", quality.startsWith("Web") ? "27" : "20",
+          "-pix_fmt", "yuv420p",
+          "-c:a", "aac",
+          "-b:a", "192k",
+          "-movflags", "+faststart",
+          "-shortest",
+          "final_video.mp4"
+        );
+        stage = "Applying caption and audio finishing";
+        setExportMessage(stage);
+        const finalCode = await ffmpeg.exec(args);
+        if (finalCode !== 0) {
+          const details = logRef.current.slice(-8).join(" | ").slice(-900);
+          throw new Error(stage + " failed (FFmpeg exit " + finalCode + "). " + (details || "Try removing the soundtrack or captions and export again."));
+        }
+        finalName = "final_video.mp4";
       }
-      let musicIndex = -1;
-      if (musicFile) {
-        await ffmpeg.writeFile("music_track", new Uint8Array(await musicFile.arrayBuffer()));
-        musicIndex = captionItems.length + 1;
-        args.push("-stream_loop", "-1", "-i", "music_track");
-      }
-      let filter = "";
-      let current = "[0:v]";
-      for (let i = 0; i < captionItems.length; i++) {
-        const next = "[v" + (i + 1) + "]";
-        filter += current + "[" + (i + 1) + ":v]overlay=0:0:enable='between(t," + captionItems[i].start + "," + captionItems[i].end + ")'" + next + ";";
-        current = next;
-      }
-      if (musicIndex >= 0) {
-        filter += "[0:a]volume=" + (originalVolume / 100) + "[original];[" + musicIndex + ":a]volume=" + (musicVolume / 100) + "[music];[original][music]amix=inputs=2:duration=first:dropout_transition=2[aout]";
-      }
-      if (filter.endsWith(";")) filter = filter.slice(0, -1);
-      if (filter) args.push("-filter_complex", filter);
-      args.push("-map", captionItems.length ? current : "0:v:0");
-      args.push("-map", musicIndex >= 0 ? "[aout]" : "0:a:0");
-      args.push("-t", String(elapsed), "-c:v", "libx264", "-preset", "ultrafast",
-        "-crf", quality.startsWith("Web") ? "27" : "20", "-pix_fmt", "yuv420p",
-        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-shortest", "final_video.mp4");
-      const finalCode = await ffmpeg.exec(args);
-      if (finalCode !== 0) throw new Error("Final finishing step failed. Try removing an optional caption or soundtrack and retry.");
-      const bytes = await ffmpeg.readFile("final_video.mp4");
-      setExportUrl(URL.createObjectURL(new Blob([bytes.buffer], { type: "video/mp4" })));
-      setExportProgress(100); setExportMessage("Your finished video is ready.");
-      setExportState("done"); setToast("Export completed successfully.");
+
+      stage = "Preparing MP4 download";
+      setExportMessage(stage);
+      const bytes = await ffmpeg.readFile(finalName);
+      const videoBlob = new Blob([bytes], { type: "video/mp4" });
+      if (!videoBlob.size) throw new Error("The video engine produced an empty MP4 file. Try Web export quality or a shorter source.");
+      setExportUrl(URL.createObjectURL(videoBlob));
+      setExportProgress(100);
+      setExportMessage("Your finished video is ready.");
+      setExportState("done");
+      setToast("Export completed successfully.");
     } catch (error) {
-      console.error(error);
+      console.error("Cutroom export error at " + stage, error, logRef.current.slice(-20));
+      const detail = typeof error === "string" ? error :
+        (error && typeof error.message === "string" && error.message) ? error.message :
+        (error ? JSON.stringify(error) : "Unknown browser or FFmpeg error.");
       setExportState("error");
-      setExportMessage(error?.message || "Export failed. Please try again.");
+      setExportMessage(stage + " failed. " + detail + (logRef.current.length ? " · FFmpeg: " + logRef.current.slice(-4).join(" | ").slice(-450) : ""));
     }
   };
 
