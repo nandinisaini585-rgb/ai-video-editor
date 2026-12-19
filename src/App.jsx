@@ -571,7 +571,7 @@ function App() {
             })}</div> : <button className="timeline-empty" onClick={() => inputRef.current?.click()}><Plus size={15} /> Add footage to timeline</button>}
           </div><div className="playhead-line" style={{ left: "calc(86px + " + (totalDuration ? currentTimelineTime / totalDuration * 100 : 0) + "%)" }} /></div>
           <div className="track-row"><div className="track-label"><AudioLines size={14} /><span>AUDIO</span></div><div className="track-content"><div className={musicFile ? "audio-track has-audio" : "audio-track"}>{musicFile ? <><AudioLines size={14} /><span>{musicFile.name}</span><div className="wave-bars">{Array.from({ length: 48 }, (_, i) => <i key={i} style={{ height: (8 + ((i * 17) % 22)) + "px" }} />)}</div></> : <span>Original clip audio</span>}</div></div></div>
-          {captions.length > 0 && <div className="track-row"><div className="track-label"><Captions size={14} /><span>TEXT</span></div><div className="track-content"><div className="text-track">{captions.map(c => <span key={c.id} title={c.text} style={{ left: (totalDuration ? c.start / totalDuration * 100 : 0) + "%", width: (totalDuration ? Math.max(5, (c.end - c.start) / totalDuration * 100 : 8) + "%" }}>{c.text}</span>)}</div></div></div>}
+          {captions.length > 0 && <div className="track-row"><div className="track-label"><Captions size={14} /><span>TEXT</span></div><div className="track-content"><div className="text-track">{captions.map(c => <span key={c.id} title={c.text} style={{ left: (totalDuration ? c.start / totalDuration * 100 : 0) + "%", width: (totalDuration ? Math.max(5, (c.end - c.start) / totalDuration * 100) : 8) + "%" }}>{c.text}</span>)}</div></div></div>}
         </div>
         <div className="trim-panel">
           <div className="trim-title"><div><Scissors size={15} /><strong>Precision trim</strong></div><span>NON-DESTRUCTIVE</span></div>
@@ -603,7 +603,7 @@ function App() {
       </aside>
     </main>
     {toast && <div className="toast"><Check size={15} />{toast}</div>}
-    <footer className="statusbar"><span><i className="status-green" /> All changes saved locally</span><span>Cutroom Studio <b>v1.0</b></span><span>Made for creators</span></footer>
+    <footer className="statusbar"><span><i className="status-green" /> Editing session active</span><span>Cutroom Studio <b>v1.0</b></span><span>Made for creators</span></footer>
   </div>;
 }
 
