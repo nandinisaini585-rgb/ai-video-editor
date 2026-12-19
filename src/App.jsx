@@ -163,6 +163,8 @@ function App() {
   const [autoVersions, setAutoVersions] = useState(null);
   const [activeAutoVersion, setActiveAutoVersion] = useState("");
   const [autoSummary, setAutoSummary] = useState("");
+  const [speechHighlights, setSpeechHighlights] = useState([]);
+  const [visualOverlays, setVisualOverlays] = useState([]);
   const inputRef = useRef(null);
   const musicRef = useRef(null);
   const videoRef = useRef(null);
@@ -181,6 +183,8 @@ function App() {
     }
     return 0;
   }, [clips, currentTime, selected]);
+  const activeSpeechHighlight = speechHighlights.find(item => currentTimelineTime >= item.start && currentTimelineTime <= item.end) || null;
+  const activeVisualOverlay = visualOverlays.find(item => currentTimelineTime >= item.start && currentTimelineTime <= item.end) || null;
 
   useEffect(() => {
     if (!toast) return;
@@ -345,6 +349,8 @@ function App() {
     setSelectedId(version.clips[0].id);
     setCurrentTime(version.clips[0].trimStart);
     setCaptions(version.captions);
+    setSpeechHighlights(version.speechHighlights || []);
+    setVisualOverlays(version.visualOverlays || []);
     setAspect(version.aspect);
     setPreset(version.preset);
     setTransition(version.transition);
@@ -398,7 +404,11 @@ function App() {
       }
       setAutoVersions(versions);
       setAutoSummary(analyses.map(item => item.plan.summary).filter(Boolean).join(" "));
-      setAiMessage("Done. AI created both edits. Switch between Long Form and Reel below, then render each version.");
+      const longHighlights = versions.long.speechHighlights.length;
+      const reelHighlights = versions.reel.speechHighlights.length;
+      const longImages = versions.long.visualOverlays.length;
+      const reelImages = versions.reel.visualOverlays.length;
+      setAiMessage("Done. Speech highlights: " + longHighlights + " for Long Form and " + reelHighlights + " for Reel. Relevant image overlays: " + longImages + " and " + reelImages + ". Switch versions and render.");
       const firstVersion = versions.long.clips.length ? "long" : "reel";
       applyAutoVersion(firstVersion, versions);
     } catch (error) {
@@ -454,6 +464,75 @@ function App() {
     const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
     if (!blob) throw new Error("Could not create caption overlay.");
     await ffmpeg.writeFile("caption_" + index + ".png", new Uint8Array(await blob.arrayBuffer()));
+  };
+
+  const makeSpeechHighlightPng = async (ffmpeg, item, index, width, height) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    const fontSize = Math.round(clamp(height * 0.036, 30, 68));
+    const normalFont = "700 " + fontSize + "px Arial, sans-serif";
+    const strongFont = "900 " + Math.round(fontSize * 1.05) + "px Arial Black, Arial, sans-serif";
+    const tokens = String(item.text || "").split(/\s+/).filter(Boolean);
+    const isEmphasis = word => (item.highlightWords || []).some(key =>
+      String(key).toLowerCase().replace(/[^\w]/g, "") === String(word).toLowerCase().replace(/[^\w]/g, "")
+    );
+    const measure = word => {
+      ctx.font = isEmphasis(word) ? strongFont : normalFont;
+      return ctx.measureText(word + " ").width;
+    };
+    const maxTextWidth = width * 0.84;
+    const lines = [];
+    let line = [];
+    let lineWidth = 0;
+    for (const word of tokens) {
+      const wordWidth = measure(word);
+      if (line.length && lineWidth + wordWidth > maxTextWidth) {
+        lines.push({ words: line, width: lineWidth });
+        line = [];
+        lineWidth = 0;
+      }
+      line.push(word);
+      lineWidth += wordWidth;
+    }
+    if (line.length) lines.push({ words: line, width: lineWidth });
+    const lineHeight = Math.round(fontSize * 1.28);
+    const panelPaddingX = Math.round(fontSize * 0.75);
+    const panelPaddingY = Math.round(fontSize * 0.55);
+    const panelWidth = Math.min(width * 0.92, Math.max(...lines.map(row => row.width), 0) + panelPaddingX * 2);
+    const panelHeight = lines.length * lineHeight + panelPaddingY * 2 + Math.round(fontSize * 0.4);
+    const panelX = (width - panelWidth) / 2;
+    const centerY = height * 0.82;
+    const panelY = centerY - panelHeight / 2;
+    ctx.save();
+    ctx.shadowColor = "rgba(0,0,0,.4)";
+    ctx.shadowBlur = fontSize * 0.35;
+    ctx.fillStyle = "rgba(5,9,15,.82)";
+    ctx.beginPath();
+    ctx.roundRect(panelX, panelY, panelWidth, panelHeight, Math.round(fontSize * 0.28));
+    ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = "#a6f36d";
+    ctx.font = "900 " + Math.max(12, Math.round(fontSize * 0.25)) + "px Arial, sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText("KEY MOMENT", panelX + panelPaddingX, panelY + panelPaddingY * 0.65);
+    lines.forEach((row, rowIndex) => {
+      let x = (width - row.width) / 2;
+      const y = panelY + panelPaddingY + fontSize * 0.45 + rowIndex * lineHeight + lineHeight / 2;
+      for (const word of row.words) {
+        const emphasis = isEmphasis(word);
+        ctx.font = emphasis ? strongFont : normalFont;
+        ctx.fillStyle = emphasis ? "#c8ff87" : "#ffffff";
+        ctx.textAlign = "left";
+        ctx.fillText(word + " ", x, y);
+        x += ctx.measureText(word + " ").width;
+      }
+    });
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+    if (!blob) throw new Error("Could not create speech highlight graphic.");
+    await ffmpeg.writeFile("speech_" + index + ".png", new Uint8Array(await blob.arrayBuffer()));
   };
 
   const exportVideo = async () => {
@@ -743,7 +822,13 @@ function App() {
           <div className={"preview-frame " + (aspect === "9:16" ? "portrait" : aspect === "1:1" ? "square" : "landscape")}>
             {selected ? <video key={selected.id} ref={videoRef} src={selected.url} controls={false} playsInline onLoadedMetadata={e => { e.currentTarget.currentTime = selected.trimStart; }} onTimeUpdate={e => { if (e.currentTarget.currentTime >= selected.trimEnd) { e.currentTarget.pause(); e.currentTarget.currentTime = selected.trimStart; } }} /> : <div className="preview-empty"><div className="preview-empty-mark"><Clapperboard size={28} /></div><strong>Your canvas is ready</strong><p>Import raw footage to begin creating.</p><button onClick={() => inputRef.current?.click()}><Upload size={14} /> Import videos</button></div>}
             {selected && !playing && <button className="big-play" onClick={togglePlay}><Play size={21} fill="currentColor" /></button>}
-            {selected && <div className="preview-overlay-top"><span>{aspect}</span><span>SOURCE PREVIEW</span></div>}
+            {activeVisualOverlay && <div className="visual-cutaway-preview"><img src={activeVisualOverlay.imageDataUrl} alt={activeVisualOverlay.label || "AI generated illustrative overlay"} /><span>{activeVisualOverlay.label || "AI visual"}</span></div>}
+          {activeSpeechHighlight && <div className="speech-highlight-preview"><small>KEY MOMENT</small><div>{activeSpeechHighlight.text.split(/(\s+)/).map((word, index) => {
+            const clean = word.toLowerCase().replace(/[^\w]/g, "");
+            const hot = (activeSpeechHighlight.highlightWords || []).some(value => value.toLowerCase().replace(/[^\w]/g, "") === clean);
+            return hot ? <strong key={index}>{word}</strong> : <span key={index}>{word}</span>;
+          })}</div></div>}
+          {selected && <div className="preview-overlay-top"><span>{aspect}</span><span>SOURCE PREVIEW</span></div>}
           </div>
         </div>
         <div className="transport"><div className="transport-left"><button className="play-control" onClick={togglePlay} disabled={!selected}>{playing ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}</button><span className="time-readout">{fmt(currentTime)} <i>/</i> {fmt(selected?.duration || 0)}</span></div><div className="scrub-area"><input aria-label="Preview position" type="range" min={selected?.trimStart || 0} max={Math.max((selected?.trimEnd || 1) - 0.01, 0.01)} step=".05" value={currentTime} onChange={e => seek(Number(e.target.value))} disabled={!selected} /></div><div className="transport-right"><span>{clips.length} clips</span><span className="transport-divider" /><span>{fmt(totalDuration)}</span></div></div>
