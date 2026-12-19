@@ -408,7 +408,8 @@ function App() {
       const reelHighlights = versions.reel.speechHighlights.length;
       const longImages = versions.long.visualOverlays.length;
       const reelImages = versions.reel.visualOverlays.length;
-      setAiMessage("Done. Speech highlights: " + longHighlights + " for Long Form and " + reelHighlights + " for Reel. Relevant image overlays: " + longImages + " and " + reelImages + ". Switch versions and render.");
+      const imageFailures = analyses.reduce((sum, item) => sum + (item.plan.visual_overlays || []).filter(overlay => overlay.generationError).length, 0);
+      setAiMessage("Done. Speech highlights: " + longHighlights + " for Long Form and " + reelHighlights + " for Reel. Relevant image overlays: " + longImages + " and " + reelImages + ". " + (imageFailures ? imageFailures + " suggested image cutaway(s) could not be generated because of Gemini image-model access or quota; the speech highlights are still ready. " : "") + "Switch versions and render.");
       const firstVersion = versions.long.clips.length ? "long" : "reel";
       applyAutoVersion(firstVersion, versions);
     } catch (error) {
