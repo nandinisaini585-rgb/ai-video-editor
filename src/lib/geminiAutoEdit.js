@@ -78,17 +78,44 @@ async function waitUntilReady(file, apiKey, onStatus) {
 
 function analysisPrompt(fileName, brief, duration, index, total) {
   return [
-    "You are the footage editor for a professional video production. This is raw source clip " + (index + 1) + " of " + total + " named " + JSON.stringify(fileName) + ".",
-    "Project brief from the creator: " + (brief.trim() || "Infer the subject and intended story from what is clearly visible and audible. Do not invent missing context."),
-    "The source duration is approximately " + duration.toFixed(2) + " seconds.",
-    "Inspect the actual video and audio. Create a practical edit decision list, not a general summary.",
-    "Identify useful, coherent in/out ranges. Reject dead time, repeated takes, accidental camera movement, setup/teardown, irrelevant tangents, unusable framing, long pauses and obvious mistakes when present. Keep important context and natural continuity. Do not reject a calm or static shot if it carries meaningful dialogue or story information.",
-    "Return 8 to 30 scene candidates when the source has enough material; fewer are fine for short clips. Each range must be within the source duration, at least 1.5 seconds, and must not overlap another range. Use seconds from the beginning of THIS source file, with decimal numbers. Never invent a timestamp beyond the source duration.",
-    "For each candidate return: start_seconds, end_seconds, long_form_score (0-100), reel_score (0-100), visual_description, keep_reason, and caption. Scores measure editorial usefulness for the specified destination, not image quality alone. Captions should be short, factual, engaging on-screen phrases; do not invent claims or dialogue.",
-    "Also return story_title and summary. Keep the title and caption appropriate to the footage, with no fabricated brand/product facts.",
-    "Return ONLY valid JSON with this exact shape:",
-    '{"story_title":"...","summary":"...","scenes":[{"start_seconds":0,"end_seconds":5.5,"long_form_score":85,"reel_score":92,"visual_description":"...","keep_reason":"...","caption":"..."}]}'
+    "You are the director, dialogue editor and motion-graphics editor for a polished social video and long-form cut.",
+    "This is raw source clip " + (index + 1) + " of " + total + " named " + JSON.stringify(fileName) + ". Source duration: " + duration.toFixed(2) + " seconds.",
+    "Creator brief: " + (brief.trim() || "Create a clear, engaging story using only details that are actually visible or spoken."),
+    "Inspect the actual video AND listen to the spoken audio. Return an edit decision list with source-relative timestamps in seconds.",
+    "Choose useful coherent scenes and reject dead time, repeated takes, mistakes, irrelevant tangents and weak sections, while preserving important context and complete speech phrases.",
+    "For scenes return start_seconds, end_seconds, long_form_score, reel_score, visual_description, keep_reason and a short factual scene caption.",
+    "SPOKEN HIGHLIGHTS: identify the most important EXACT words actually spoken (key claims, useful facts, surprising points, memorable phrases, instructions, benefits or emotional moments). Do not paraphrase. Return 3 to 12 highlights where material supports it. Each item needs start_seconds and end_seconds aligned to the spoken phrase, exact_text, highlight_words (1 to 4 exact words copied from exact_text), and why_important. Do not invent speech. Do not highlight filler words. Keep each phrase concise (ideally 3 to 12 words). Use the same language as the speaker.",
+    "VISUAL CUTAWAYS: suggest up to 3 highly relevant illustrative image inserts for concepts actually spoken about or clearly shown. Each must align to the relevant speech moment. Do not invent product claims, people, brands, medical facts or documentary evidence. These are illustrative visuals, not proof. Return start_seconds, end_seconds, label, why_relevant and image_prompt. The image_prompt must describe one photorealistic editorial cutaway image with NO text, NO typography, NO logo, NO watermark, no split panels or collage. Use a clean composition that can be placed as a small picture-in-picture overlay over the original video. Avoid generating a new image where the original footage already clearly shows the relevant thing.",
+    "All timestamps must refer to this source clip, not the final timeline, be within 0 and " + duration.toFixed(2) + " seconds, and match the audio/video timing. Highlights and image insert ranges must overlap the relevant spoken phrase. Do not return scene, highlight or overlay timestamps outside the source.",
+    "Return ONLY valid JSON with exactly this shape:",
+    '{"story_title":"...","summary":"...","scenes":[{"start_seconds":0,"end_seconds":5.5,"long_form_score":85,"reel_score":92,"visual_description":"...","keep_reason":"...","caption":"..."}],"spoken_highlights":[{"start_seconds":2.1,"end_seconds":4.6,"exact_text":"This is the important point","highlight_words":["important"],"why_important":"Key message"}],"visual_overlays":[{"start_seconds":2.1,"end_seconds":5.5,"label":"Key concept","why_relevant":"Illustrates the spoken point","image_prompt":"Photorealistic editorial cutaway ... no text, no logo"}]}'
   ].join("\n");
+}
+
+async function generateVisualOverlayImage(prompt, apiKey, onStatus) {
+  const response = await fetch(API_BASE + "/v1beta/models/gemini-2.5-flash-image:generateContent", {
+    method: "POST",
+    headers: {
+      "x-goog-api-key": apiKey,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      generationConfig: {
+        responseModalities: ["IMAGE"],
+        imageConfig: { aspectRatio: "1:1" }
+      }
+    })
+  });
+  if (!response.ok) throw await responseError(response, "Gemini could not generate an illustrative overlay image.");
+  const data = await response.json();
+  const parts = data?.candidates?.[0]?.content?.parts || [];
+  const imagePart = parts.find(part => part.inlineData?.data || part.inline_data?.data);
+  const imageData = imagePart?.inlineData?.data || imagePart?.inline_data?.data;
+  const mimeType = imagePart?.inlineData?.mimeType || imagePart?.inline_data?.mime_type || "image/png";
+  if (!imageData) throw new Error("Gemini returned no image for this visual overlay.");
+  onStatus("Created a relevant illustrative overlay.");
+  return "data:" + mimeType + ";base64," + imageData;
 }
 
 export async function analyzeVideoForEdit({ file, duration = 0, apiKey, brief = "", index = 0, total = 1, onStatus = () => {} }) {
@@ -145,10 +172,51 @@ export async function analyzeVideoForEdit({ file, duration = 0, apiKey, brief = 
       scene.start_seconds >= 0 && scene.end_seconds > scene.start_seconds + 1.3 &&
       scene.end_seconds <= Number(duration || Infinity) + 1.5) : [];
     if (!scenes.length) throw new Error("Gemini did not identify any usable scenes in " + file.name + ". Try a different clip or add a clearer project brief.");
+
+    const spokenHighlights = Array.isArray(parsed.spoken_highlights) ? parsed.spoken_highlights.map(item => ({
+      start_seconds: Number(item.start_seconds),
+      end_seconds: Number(item.end_seconds),
+      exact_text: String(item.exact_text || "").trim().slice(0, 160),
+      highlight_words: Array.isArray(item.highlight_words) ? item.highlight_words.map(word => String(word).trim().slice(0, 40)).filter(Boolean).slice(0, 4) : [],
+      why_important: String(item.why_important || "").slice(0, 240)
+    })).filter(item => Number.isFinite(item.start_seconds) && Number.isFinite(item.end_seconds) &&
+      item.start_seconds >= 0 && item.end_seconds > item.start_seconds &&
+      item.end_seconds <= Number(duration || Infinity) + 1 &&
+      item.exact_text.length > 0 && item.highlight_words.length > 0).slice(0, 12) : [];
+
+    const suggestedOverlays = Array.isArray(parsed.visual_overlays) ? parsed.visual_overlays.map(item => ({
+      start_seconds: Number(item.start_seconds),
+      end_seconds: Number(item.end_seconds),
+      label: String(item.label || "").slice(0, 70),
+      why_relevant: String(item.why_relevant || "").slice(0, 240),
+      image_prompt: String(item.image_prompt || "").slice(0, 600)
+    })).filter(item => Number.isFinite(item.start_seconds) && Number.isFinite(item.end_seconds) &&
+      item.start_seconds >= 0 && item.end_seconds > item.start_seconds &&
+      item.end_seconds <= Number(duration || Infinity) + 1 &&
+      item.image_prompt.length > 12).slice(0, 2) : [];
+
+    const visualOverlays = [];
+    for (let i = 0; i < suggestedOverlays.length; i++) {
+      const overlay = suggestedOverlays[i];
+      try {
+        onStatus("Generating relevant image overlay " + (i + 1) + " of " + suggestedOverlays.length + "…");
+        const imageDataUrl = await generateVisualOverlayImage(
+          overlay.image_prompt + " The image is an illustrative visual overlay for a video edit. Keep it tasteful, high quality and visually clear at small on-screen size. Do not include text, labels, logos or watermarks.",
+          apiKey.trim(),
+          onStatus
+        );
+        visualOverlays.push({ ...overlay, imageDataUrl });
+      } catch (error) {
+        console.warn("Visual overlay generation skipped", overlay.label, error);
+        visualOverlays.push({ ...overlay, imageDataUrl: "", generationError: error?.message || "Image generation unavailable." });
+      }
+    }
     return {
       story_title: String(parsed.story_title || "Untitled edit").slice(0, 90),
       summary: String(parsed.summary || "").slice(0, 800),
-      scenes
+      scenes,
+      spoken_highlights: spokenHighlights,
+      visual_overlays: visualOverlays
     };
   } finally {
     if (uploaded?.name) {
