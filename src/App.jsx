@@ -415,7 +415,7 @@ function App() {
     const ffmpeg = new FFmpeg();
     ffmpeg.on("log", ({ message }) => logRef.current.push(message));
     ffmpeg.on("progress", ({ progress }) => setExportProgress(Math.round(progress * 100)));
-    const base = "https://unpkg.com/@ffmpeg/core@0.12.6/dist/umd";
+    const base = "https://unpkg.com/@ffmpeg/core@0.12.10/dist/umd";
     await ffmpeg.load({
       coreURL: await toBlobURL(base + "/ffmpeg-core.js", "text/javascript"),
       wasmURL: await toBlobURL(base + "/ffmpeg-core.wasm", "application/wasm")
