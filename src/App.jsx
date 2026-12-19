@@ -628,13 +628,13 @@ function App() {
     <header className="topbar">
       <div className="brand-lockup"><div className="brand-mark"><Clapperboard size={19} /></div><div><div className="brand-name">cutroom<span>•</span></div><div className="brand-caption">AI VIDEO STUDIO</div></div></div>
       <div className="project-name"><span className="live-dot" /> Untitled project <ChevronDown size={13} /></div>
-      <div className="top-actions"><div className="local-chip"><span /> LOCAL PROJECT</div><button className="icon-button" title="Project settings" onClick={() => setShowSettings(!showSettings)}><Settings2 size={17} /></button><button className="export-top" onClick={exportVideo} disabled={!clips.length || exportState === "exporting"}>{exportState === "exporting" ? <LoaderCircle className="spin" size={15} /> : <ArrowDownToLine size={15} />}Export video</button></div>
+      <div className="top-actions"><div className="local-chip"><span /> LOCAL PROJECT</div><button className="icon-button" title="Project settings" onClick={() => setShowSettings(!showSettings)}><Settings2 size={17} /></button><button className="ai-top-button" onClick={() => setActiveTab("auto")} disabled={!clips.length}><BrainCircuit size={15} /> Edit with AI</button><button className="export-top" onClick={exportVideo} disabled={!clips.length || exportState === "exporting"}>{exportState === "exporting" ? <LoaderCircle className="spin" size={15} /> : <ArrowDownToLine size={15} />}Export video</button></div>
     </header>
     {showSettings && <div className="settings-pop"><div className="panel-head"><strong>Project settings</strong><button className="tiny-icon" onClick={() => setShowSettings(false)}><X size={15} /></button></div><label>Export quality<select value={quality} onChange={e => setQuality(e.target.value)}><option>High · 1080p</option><option>Web · smaller file</option></select></label><p>The Gemini key is held only in this browser session. AI analysis sends selected clips to Google; rendering uses FFmpeg WebAssembly.</p></div>}
     <main className="workspace">
       <aside className="left-rail">
         <button className={activeTab === "media" ? "rail-item active" : "rail-item"} onClick={() => setActiveTab("media")}><Film size={19} /><span>Media</span></button>
-        <button className={activeTab === "auto" ? "rail-item active" : "rail-item"} onClick={() => setActiveTab("auto")}><BrainCircuit size={19} /><span>Auto edit</span></button>
+        <button className={activeTab === "auto" ? "rail-item active" : "rail-item"} onClick={() => setActiveTab("auto")}><BrainCircuit size={19} /><span>Edit with AI</span></button>
         <button className={activeTab === "smart" ? "rail-item active" : "rail-item"} onClick={() => setActiveTab("smart")}><Sparkles size={19} /><span>Smart cut</span>{suggestions.length > 0 && <i>{suggestions.length}</i>}</button>
         <button className={activeTab === "audio" ? "rail-item active" : "rail-item"} onClick={() => setActiveTab("audio")}><AudioLines size={19} /><span>Audio</span></button>
         <button className={activeTab === "captions" ? "rail-item active" : "rail-item"} onClick={() => setActiveTab("captions")}><Captions size={19} /><span>Captions</span></button>
@@ -647,6 +647,7 @@ function App() {
           <button className="upload-button" onClick={() => inputRef.current?.click()}><Upload size={16} /> Import footage</button>
           <input ref={inputRef} type="file" accept="video/*" multiple hidden onChange={e => { addFiles(e.target.files); e.target.value = ""; }} />
           <div className="drop-mini" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); addFiles(e.dataTransfer.files); }}><FolderOpen size={19} /><span>Drop video files here</span><small>MP4 · MOV · WEBM</small></div>
+          {clips.length > 0 && <button className="media-ai-cta" onClick={() => setActiveTab("auto")}><span><BrainCircuit size={17} /><b>Edit my videos with AI</b><small>Make a long video + Instagram Reel automatically</small></span><ChevronRight size={17} /></button>}
           <div className="asset-list">
             {clips.map((clip, i) => <div key={clip.id} className={selectedId === clip.id ? "asset-card selected" : "asset-card"} onClick={() => { setSelectedId(clip.id); setCurrentTime(clip.trimStart); }}>
               <div className="asset-thumb"><video src={clip.url} muted preload="metadata" /><span>{String(i + 1).padStart(2, "0")}</span><button title="Remove clip" onClick={e => { e.stopPropagation(); removeClip(clip.id); }}><X size={12} /></button></div>
@@ -658,13 +659,14 @@ function App() {
         </>}
 
         {activeTab === "auto" && <>
-          <div className="panel-heading"><div><span className="eyebrow">AI DIRECTOR</span><h2>Automatic edit</h2></div><BrainCircuit className="accent-icon" size={20} /></div>
-          <div className="smart-intro auto-intro"><div className="smart-orb"><WandSparkles size={22} /></div><strong>One upload. Two finished cuts.</strong><p>Gemini watches the source footage, identifies useful story moments, rejects irrelevant sections and builds a long-form edit plus a vertical Reel.</p></div>
+          <div className="panel-heading"><div><span className="eyebrow">AI DIRECTOR</span><h2>Edit with AI</h2></div><BrainCircuit className="accent-icon" size={20} /></div>
+          <div className="smart-intro auto-intro"><div className="smart-orb"><WandSparkles size={22} /></div><strong>Let AI edit your raw footage.</strong><p>Choose your editing style, describe the result you want, and let AI select scenes and assemble a long-form video plus a vertical Reel.</p></div>
           <div className="auto-field">
             <label>Gemini API key</label>
             <input type="password" autoComplete="off" spellCheck="false" value={geminiApiKey} onChange={e => setGeminiApiKey(e.target.value)} placeholder="Paste your Google AI Studio API key" />
             <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noreferrer">Get an API key from Google AI Studio ↗</a>
           </div>
+          <div className="auto-field"><label>Choose an editing style</label><div className="style-quick-picks"><button type="button" onClick={() => setStoryBrief("Create a polished professional edit. Keep the strongest relevant moments, remove mistakes and dead time, maintain a clear beginning-middle-end story, use clean tasteful transitions, balanced colour and restrained captions.")}>Professional</button><button type="button" onClick={() => setStoryBrief("Create a cinematic edit with a strong visual story, beautiful pacing, atmospheric moments, smooth transitions, rich but natural colour grading and minimal elegant captions.")}>Cinematic</button><button type="button" onClick={() => setStoryBrief("Create an engaging Instagram/YouTube short-form edit. Open with the strongest hook, use concise energetic pacing, keep only the most compelling moments, frame important action centrally and use short readable captions.")}>Reels / Shorts</button><button type="button" onClick={() => setStoryBrief("Create a polished product or brand promotional video. Prioritise clear product/service shots, strongest proof and benefit moments visible in the footage, professional pacing and clean branded-style captions. Do not invent claims.")}>Product / Brand Ad</button></div></div>
           <div className="auto-field">
             <label>What should this video communicate? <span>OPTIONAL</span></label>
             <textarea value={storyBrief} onChange={e => setStoryBrief(e.target.value)} rows={3} maxLength={700} placeholder="Example: Create a polished brand film showing our bus interiors, passenger comfort and travel experience. Remove setup shots and repeated takes." />
@@ -675,7 +677,7 @@ function App() {
           </div>
           <label className="consent-check"><input type="checkbox" checked={aiConsent} onChange={e => setAiConsent(e.target.checked)} /><span>I agree to upload the selected raw video clips to Google Gemini for AI analysis. Cutroom requests deletion of temporary Gemini file uploads after analysis.</span></label>
           <button className="primary-wide auto-create-button" onClick={createAutoEdits} disabled={!clips.length || aiBusy}>
-            {aiBusy ? <><LoaderCircle className="spin" size={16} /> AI is editing your footage…</> : <><WandSparkles size={16} /> Create both videos automatically</>}
+            {aiBusy ? <><LoaderCircle className="spin" size={16} /> AI is editing your footage…</> : <><WandSparkles size={16} /> Edit my videos with AI</>}
           </button>
           {aiMessage && <div className={aiBusy ? "scan-status ai-running" : "scan-status"}>{aiBusy && <LoaderCircle className="spin" size={13} />} {aiMessage}</div>}
           {autoVersions && <div className="auto-results">
