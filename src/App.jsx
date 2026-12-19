@@ -675,7 +675,7 @@ function App() {
           const imageLabel = "[cutaway_image_" + index + "]";
           const next = "[cutaway_" + index + "]";
           const overlayWidth = Math.round(width * 0.27);
-          filter += "[" + visualInputs[index] + ":v]scale=" + overlayWidth + ":" + overlayWidth + ":force_original_aspect_ratio=decrease,pad=" + overlayWidth + ":" + overlayWidth + ":(ow-iw)/2:(oh-ih)/2:color=0x10151dee,format=rgba" + imageLabel + ";";
+          filter += "[" + visualInputs[index] + ":v]scale=" + overlayWidth + ":" + overlayWidth + ":force_original_aspect_ratio=decrease,pad=" + overlayWidth + ":" + overlayWidth + ":(ow-iw)/2:(oh-ih)/2:color=0x10151d,format=rgba" + imageLabel + ";";
           filter += current + imageLabel + "overlay=x=W-w-" + Math.round(width * 0.045) + ":y=H*" + (aspect === "9:16" ? "0.13" : "0.12") + ":enable='between(t," + item.start.toFixed(3) + "," + item.end.toFixed(3) + ")'" + next + ";";
           current = next;
         });
