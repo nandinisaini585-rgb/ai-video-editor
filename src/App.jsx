@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity, ArrowDownToLine, AudioLines, BadgeCheck, Captions, Check,
+  Activity, ArrowDownToLine, AudioLines, BadgeCheck, BrainCircuit, Captions, Check,
   ChevronDown, ChevronRight, CircleHelp, Clapperboard, Crop, Film,
   FolderOpen, Gauge, Layers3, Lightbulb, LoaderCircle, Maximize2,
   Music2, Pause, Play, Plus, Scissors, Settings2, Sparkles, Trash2,
@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { FFmpeg } from "@ffmpeg/ffmpeg";
 import { toBlobURL } from "@ffmpeg/util";
+import { analyzeVideoForEdit, createAutomaticVersions } from "./lib/geminiAutoEdit.js";
 
 const PRESETS = {
   Natural: { contrast: 1.04, saturation: 1.04, brightness: 0.01 },
@@ -154,6 +155,14 @@ function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [toast, setToast] = useState("");
   const [quality, setQuality] = useState("High · 1080p");
+  const [geminiApiKey, setGeminiApiKey] = useState("");
+  const [storyBrief, setStoryBrief] = useState("");
+  const [aiConsent, setAiConsent] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiMessage, setAiMessage] = useState("");
+  const [autoVersions, setAutoVersions] = useState(null);
+  const [activeAutoVersion, setActiveAutoVersion] = useState("");
+  const [autoSummary, setAutoSummary] = useState("");
   const inputRef = useRef(null);
   const musicRef = useRef(null);
   const videoRef = useRef(null);
@@ -325,6 +334,81 @@ function App() {
     setToast("Caption added to the sequence.");
   };
 
+
+  const applyAutoVersion = (name, versions = autoVersions) => {
+    const version = versions?.[name];
+    if (!version?.clips?.length) {
+      setToast(name === "long" ? "No suitable long-form scenes were found." : "No suitable Reel scenes were found.");
+      return;
+    }
+    setClips(version.clips);
+    setSelectedId(version.clips[0].id);
+    setCurrentTime(version.clips[0].trimStart);
+    setCaptions(version.captions);
+    setAspect(version.aspect);
+    setPreset(version.preset);
+    setTransition(version.transition);
+    setActiveAutoVersion(name);
+    setActiveTab("media");
+    setExportState("idle");
+    setExportUrl("");
+    setToast(name === "long" ? "Automatic long-form edit applied." : "Automatic vertical Reel edit applied.");
+  };
+
+  const createAutoEdits = async () => {
+    if (!clips.length) {
+      setToast("Import your raw footage first.");
+      return;
+    }
+    if (!geminiApiKey.trim()) {
+      setAiMessage("Add a Gemini API key to enable real AI scene understanding.");
+      return;
+    }
+    if (!aiConsent) {
+      setAiMessage("Please confirm that you agree to send the selected raw clips to Google Gemini for analysis.");
+      return;
+    }
+    const sources = clips.filter(clip => clip.file && clip.status === "ready" && clip.duration > 0);
+    if (!sources.length) {
+      setAiMessage("Wait until your imported clips finish loading, then try again.");
+      return;
+    }
+    setAiBusy(true);
+    setAiMessage("Starting AI director…");
+    setAutoSummary("");
+    try {
+      const analyses = [];
+      for (let index = 0; index < sources.length; index++) {
+        const clip = sources[index];
+        setAiMessage("Analysing source " + (index + 1) + " of " + sources.length + " · " + clip.name);
+        const plan = await analyzeVideoForEdit({
+          file: clip.file,
+          duration: clip.duration,
+          apiKey: geminiApiKey,
+          brief: storyBrief,
+          index,
+          total: sources.length,
+          onStatus: setAiMessage
+        });
+        analyses.push({ clipId: clip.id, plan });
+      }
+      const versions = createAutomaticVersions(sources, analyses);
+      if (!versions.long.clips.length && !versions.reel.clips.length) {
+        throw new Error("AI could not find enough usable moments to create either version. Try different footage or a more specific brief.");
+      }
+      setAutoVersions(versions);
+      setAutoSummary(analyses.map(item => item.plan.summary).filter(Boolean).join(" "));
+      setAiMessage("Done. AI created both edits. Switch between Long Form and Reel below, then render each version.");
+      const firstVersion = versions.long.clips.length ? "long" : "reel";
+      applyAutoVersion(firstVersion, versions);
+    } catch (error) {
+      console.error(error);
+      setAiMessage(error?.message || "Automatic editing failed. Check your API key and try again.");
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
   const loadFFmpeg = async () => {
     if (ffmpegLoaded.current) return ffmpegRef.current;
     setExportMessage("Loading browser video engine…");
@@ -476,10 +560,11 @@ function App() {
       <div className="project-name"><span className="live-dot" /> Untitled project <ChevronDown size={13} /></div>
       <div className="top-actions"><div className="local-chip"><span /> LOCAL PROJECT</div><button className="icon-button" title="Project settings" onClick={() => setShowSettings(!showSettings)}><Settings2 size={17} /></button><button className="export-top" onClick={exportVideo} disabled={!clips.length || exportState === "exporting"}>{exportState === "exporting" ? <LoaderCircle className="spin" size={15} /> : <ArrowDownToLine size={15} />}Export video</button></div>
     </header>
-    {showSettings && <div className="settings-pop"><div className="panel-head"><strong>Project settings</strong><button className="tiny-icon" onClick={() => setShowSettings(false)}><X size={15} /></button></div><label>Export quality<select value={quality} onChange={e => setQuality(e.target.value)}><option>High · 1080p</option><option>Web · smaller file</option></select></label><p>Footage stays in this browser session. Export runs through FFmpeg WebAssembly.</p></div>}
+    {showSettings && <div className="settings-pop"><div className="panel-head"><strong>Project settings</strong><button className="tiny-icon" onClick={() => setShowSettings(false)}><X size={15} /></button></div><label>Export quality<select value={quality} onChange={e => setQuality(e.target.value)}><option>High · 1080p</option><option>Web · smaller file</option></select></label><p>The Gemini key is held only in this browser session. AI analysis sends selected clips to Google; rendering uses FFmpeg WebAssembly.</p></div>}
     <main className="workspace">
       <aside className="left-rail">
         <button className={activeTab === "media" ? "rail-item active" : "rail-item"} onClick={() => setActiveTab("media")}><Film size={19} /><span>Media</span></button>
+        <button className={activeTab === "auto" ? "rail-item active" : "rail-item"} onClick={() => setActiveTab("auto")}><BrainCircuit size={19} /><span>Auto edit</span></button>
         <button className={activeTab === "smart" ? "rail-item active" : "rail-item"} onClick={() => setActiveTab("smart")}><Sparkles size={19} /><span>Smart cut</span>{suggestions.length > 0 && <i>{suggestions.length}</i>}</button>
         <button className={activeTab === "audio" ? "rail-item active" : "rail-item"} onClick={() => setActiveTab("audio")}><AudioLines size={19} /><span>Audio</span></button>
         <button className={activeTab === "captions" ? "rail-item active" : "rail-item"} onClick={() => setActiveTab("captions")}><Captions size={19} /><span>Captions</span></button>
@@ -500,6 +585,39 @@ function App() {
             {!clips.length && <div className="empty-assets"><div className="empty-icon"><Film size={22} /></div><strong>Your story starts here</strong><p>Import raw clips to start building your edit.</p></div>}
           </div>
           <div className="panel-foot-note"><span className="secure-dot" /> Your footage stays on this device</div>
+        </>}
+
+        {activeTab === "auto" && <>
+          <div className="panel-heading"><div><span className="eyebrow">AI DIRECTOR</span><h2>Automatic edit</h2></div><BrainCircuit className="accent-icon" size={20} /></div>
+          <div className="smart-intro auto-intro"><div className="smart-orb"><WandSparkles size={22} /></div><strong>One upload. Two finished cuts.</strong><p>Gemini watches the source footage, identifies useful story moments, rejects irrelevant sections and builds a long-form edit plus a vertical Reel.</p></div>
+          <div className="auto-field">
+            <label>Gemini API key</label>
+            <input type="password" autoComplete="off" spellCheck="false" value={geminiApiKey} onChange={e => setGeminiApiKey(e.target.value)} placeholder="Paste your Google AI Studio API key" />
+            <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noreferrer">Get an API key from Google AI Studio ↗</a>
+          </div>
+          <div className="auto-field">
+            <label>What should this video communicate? <span>OPTIONAL</span></label>
+            <textarea value={storyBrief} onChange={e => setStoryBrief(e.target.value)} rows={3} maxLength={700} placeholder="Example: Create a polished brand film showing our bus interiors, passenger comfort and travel experience. Remove setup shots and repeated takes." />
+          </div>
+          <div className="auto-version-preview">
+            <div><span className="version-icon landscape"><Film size={14} /></span><span><strong>Long-form video</strong><small>16:9 · Cinematic grade · Story flow</small></span><b>01</b></div>
+            <div><span className="version-icon portrait"><Clapperboard size={14} /></span><span><strong>Instagram / YouTube Reel</strong><small>9:16 · Highlight cut · Fast pacing</small></span><b>02</b></div>
+          </div>
+          <label className="consent-check"><input type="checkbox" checked={aiConsent} onChange={e => setAiConsent(e.target.checked)} /><span>I agree to upload the selected raw video clips to Google Gemini for AI analysis. Cutroom requests deletion of temporary Gemini file uploads after analysis.</span></label>
+          <button className="primary-wide auto-create-button" onClick={createAutoEdits} disabled={!clips.length || aiBusy}>
+            {aiBusy ? <><LoaderCircle className="spin" size={16} /> AI is editing your footage…</> : <><WandSparkles size={16} /> Create both videos automatically</>}
+          </button>
+          {aiMessage && <div className={aiBusy ? "scan-status ai-running" : "scan-status"}>{aiBusy && <LoaderCircle className="spin" size={13} />} {aiMessage}</div>}
+          {autoVersions && <div className="auto-results">
+            <div className="suggestions-head"><strong>Your AI edit versions</strong><span>READY TO REVIEW</span></div>
+            <div className="version-switch">
+              <button className={activeAutoVersion === "long" ? "version-choice active" : "version-choice"} onClick={() => applyAutoVersion("long")} disabled={!autoVersions.long.clips.length}><strong>Long Form</strong><small>{fmt(autoVersions.long.duration)} · {autoVersions.long.clips.length} scenes</small></button>
+              <button className={activeAutoVersion === "reel" ? "version-choice active" : "version-choice"} onClick={() => applyAutoVersion("reel")} disabled={!autoVersions.reel.clips.length}><strong>Reel 9:16</strong><small>{fmt(autoVersions.reel.duration)} · {autoVersions.reel.clips.length} scenes</small></button>
+            </div>
+            {autoSummary && <p className="auto-summary">{autoSummary}</p>}
+            <p className="helper-text">Choose a version to load it into the timeline. Render and download each version separately. Add your own licensed soundtrack in Audio before exporting.</p>
+          </div>}
+          <p className="disclaimer">AI scene analysis sends footage to Google Gemini using your own API key. API quotas and charges depend on your Google AI Studio account. Your key is kept only in this browser session and is not saved to GitHub or Vercel.</p>
         </>}
 
         {activeTab === "smart" && <>
@@ -597,9 +715,9 @@ function App() {
         <div className="export-card"><div className="export-card-top"><div className="export-icon"><ArrowDownToLine size={17} /></div><div><strong>Ready to render?</strong><small>Export your finished edit</small></div></div><div className="export-specs"><span>MP4 · H.264</span><span>{aspect} · 30 FPS</span></div><button className="primary-wide export-button" onClick={exportVideo} disabled={!clips.length || exportState === "exporting"}>{exportState === "exporting" ? <><LoaderCircle size={15} className="spin" /> Rendering…</> : <><Sparkles size={15} /> Render final video</>}</button>
           {exportState === "exporting" && <div className="progress-wrap"><div><span>{exportMessage}</span><b>{exportProgress}%</b></div><div className="progress-track"><i style={{ width: exportProgress + "%" }} /></div></div>}
           {exportState === "error" && <p className="export-error">{exportMessage}</p>}
-          {exportState === "done" && exportUrl && <div className="download-ready"><BadgeCheck size={16} /><span>Video ready</span><a href={exportUrl} download="cutroom-final.mp4">Download MP4</a></div>}
+          {exportState === "done" && exportUrl && <div className="download-ready"><BadgeCheck size={16} /><span>Video ready</span><a href={exportUrl} download={activeAutoVersion === "reel" ? "cutroom-reel.mp4" : activeAutoVersion === "long" ? "cutroom-long-form.mp4" : "cutroom-final.mp4"}>Download MP4</a></div>}
         </div>
-        <div className="local-note"><span className="secure-dot" /> Private by design · Local processing</div>
+        <div className="local-note"><span className="secure-dot" /> Browser rendering · Gemini AI analysis</div>
       </aside>
     </main>
     {toast && <div className="toast"><Check size={15} />{toast}</div>}
