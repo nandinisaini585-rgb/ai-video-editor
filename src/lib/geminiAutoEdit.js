@@ -88,7 +88,7 @@ function analysisPrompt(fileName, brief, duration, index, total) {
   ].join("\n");
 }
 
-export async function analyzeVideoForEdit({ file, apiKey, brief = "", index = 0, total = 1, onStatus = () => {} }) {
+export async function analyzeVideoForEdit({ file, duration = 0, apiKey, brief = "", index = 0, total = 1, onStatus = () => {} }) {
   if (!apiKey?.trim()) throw new Error("Add your Gemini API key before starting Auto Edit.");
   if (!file || !file.type.startsWith("video/")) throw new Error("One of the selected files is not a supported video.");
   if (file.size > 2 * 1024 * 1024 * 1024) throw new Error("This first version supports videos up to 2 GB each. Try a smaller or compressed source.");
@@ -97,7 +97,7 @@ export async function analyzeVideoForEdit({ file, apiKey, brief = "", index = 0,
     uploaded = await uploadVideo(file, apiKey.trim(), onStatus);
     uploaded = await waitUntilReady(uploaded, apiKey.trim(), onStatus);
     onStatus("Gemini is choosing the strongest scenes in " + file.name + "…");
-    const prompt = analysisPrompt(file.name, brief, Number(file.duration || 0), index, total);
+    const prompt = analysisPrompt(file.name, brief, Number(duration || 0), index, total);
     const response = await fetch(API_BASE + "/v1beta/models/" + MODEL + ":generateContent", {
       method: "POST",
       headers: {
@@ -140,7 +140,7 @@ export async function analyzeVideoForEdit({ file, apiKey, brief = "", index = 0,
       };
     }).filter(scene => Number.isFinite(scene.start_seconds) && Number.isFinite(scene.end_seconds) &&
       scene.start_seconds >= 0 && scene.end_seconds > scene.start_seconds + 1.3 &&
-      scene.end_seconds <= Number(file.duration || Infinity) + 1.5) : [];
+      scene.end_seconds <= Number(duration || Infinity) + 1.5) : [];
     if (!scenes.length) throw new Error("Gemini did not identify any usable scenes in " + file.name + ". Try a different clip or add a clearer project brief.");
     return {
       story_title: String(parsed.story_title || "Untitled edit").slice(0, 90),
